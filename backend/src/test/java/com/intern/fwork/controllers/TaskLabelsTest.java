@@ -263,9 +263,16 @@ public class TaskLabelsTest {
                 .andExpect(jsonPath("$.data.name", is("Database")))
                 .andExpect(jsonPath("$.data.color", is("#0000FF")));
 
-        // 6. MEMBER updates labels for Task A (adding "Database" label) -> Expected 200 OK
+        // 6. Only an authorized editor can attach a label to this task
         authenticate(memberUser);
         TaskLabelsRequest taskLabelsRequest = new TaskLabelsRequest(List.of(labelAId));
+        mockMvc.perform(put("/api/tasks/" + taskA.getId() + "/labels")
+                        .with(authentication(currentAuth))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(taskLabelsRequest)))
+                .andExpect(status().isForbidden());
+
+        authenticate(adminUser);
         mockMvc.perform(put("/api/tasks/" + taskA.getId() + "/labels")
                         .with(authentication(currentAuth))
                         .contentType(MediaType.APPLICATION_JSON)

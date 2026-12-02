@@ -57,15 +57,15 @@ public class RateLimitIntegrationTest {
     void rateLimitingTriggersAfterMaxRequests() throws Exception {
         String invalidAuthBody = "{\"email\":\"invalid@test.com\",\"password\":\"wrong\"}";
 
-        // Send 10 requests (AUTH_LIMIT is 10)
-        for (int i = 0; i < 10; i++) {
+        // Send 20 requests (AUTH_LIMIT is 20)
+        for (int i = 0; i < 20; i++) {
             mockMvc.perform(post("/api/auth/login")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(invalidAuthBody))
                     .andExpect(status().isUnauthorized());
         }
 
-        // 11th request should hit 429 Too Many Requests
+        // 21st request should hit 429 Too Many Requests
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(invalidAuthBody))

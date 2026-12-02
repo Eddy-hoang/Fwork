@@ -2,13 +2,13 @@ package com.intern.fwork.security;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import java.util.Base64;
 import java.util.Date;
 import java.util.function.Function;
 
@@ -32,13 +32,13 @@ public class JwtService {
             throw new IllegalStateException("JWT secret (jwt.secret / JWT_SECRET) must not be empty or blank");
         }
         try {
-            byte[] keyBytes = Decoders.BASE64.decode(secretKey.trim());
+            byte[] keyBytes = Base64.getDecoder().decode(secretKey.trim());
             if (keyBytes.length < 32) {
                 throw new IllegalStateException("JWT secret must be at least 256 bits (32 bytes) for secure HMAC-SHA signing");
             }
             this.signingKey = Keys.hmacShaKeyFor(keyBytes);
         } catch (IllegalArgumentException ex) {
-            throw new IllegalStateException("JWT secret must be a valid Base64-encoded string: " + ex.getMessage(), ex);
+            throw new IllegalStateException("JWT secret must be a valid Base64-encoded string");
         }
     }
 

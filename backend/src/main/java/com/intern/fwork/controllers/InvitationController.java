@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/workspaces")
 @RequiredArgsConstructor
 public class InvitationController {
 
@@ -25,7 +24,7 @@ public class InvitationController {
      * POST /api/workspaces/{workspaceId}/invitations
      * OWNER or ADMIN sends an invitation
      */
-    @PostMapping("/{workspaceId}/invitations")
+    @PostMapping("/api/workspaces/{workspaceId}/invitations")
     public ResponseEntity<ApiResponse<InvitationResponse>> sendInvitation(
             @PathVariable UUID workspaceId,
             @Valid @RequestBody SendInvitationRequest request
@@ -39,7 +38,8 @@ public class InvitationController {
      * POST /api/invitations/accept?token=...
      * Accept an invitation via plaintext token (typically from an email link)
      */
-    @PostMapping({"/invitations/accept", "/api/invitations/accept"})
+    @PostMapping({"/api/invitations/accept", "/api/workspaces/invitations/accept",
+            "/api/workspaces/api/invitations/accept"})
     public ResponseEntity<ApiResponse<Void>> acceptInvitation(
             @RequestParam String token
     ) {
@@ -51,7 +51,7 @@ public class InvitationController {
      * PATCH /api/workspaces/{workspaceId}/members/role
      * OWNER or ADMIN updates a member's role
      */
-    @PatchMapping("/{workspaceId}/members/role")
+    @PatchMapping("/api/workspaces/{workspaceId}/members/role")
     public ResponseEntity<ApiResponse<Void>> updateMemberRole(
             @PathVariable UUID workspaceId,
             @Valid @RequestBody UpdateMemberRoleRequest request
@@ -64,7 +64,7 @@ public class InvitationController {
      * POST /api/workspaces/{workspaceId}/transfer-ownership
      * OWNER transfers ownership to another member
      */
-    @PostMapping("/{workspaceId}/transfer-ownership")
+    @PostMapping("/api/workspaces/{workspaceId}/transfer-ownership")
     public ResponseEntity<ApiResponse<Void>> transferOwnership(
             @PathVariable UUID workspaceId,
             @Valid @RequestBody TransferOwnershipRequest request

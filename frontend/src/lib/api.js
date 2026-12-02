@@ -3,22 +3,36 @@ import { disconnectSocket } from "./socket";
 
 const TOKEN_KEY = "kanban_token";
 const REFRESH_TOKEN_KEY = "kanban_refresh_token";
+const SESSION_KEY = "kanban_session_id";
+const REFRESH_PENDING_KEY = "kanban_refresh_pending";
+const getSessionId = () => localStorage.getItem(SESSION_KEY);
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const getRefreshToken = () => localStorage.getItem(REFRESH_TOKEN_KEY);
-export const setToken = (t, rt) => {
+const setToken = (t, rt) => {
   if (t) localStorage.setItem(TOKEN_KEY, t);
   if (rt) localStorage.setItem(REFRESH_TOKEN_KEY, rt);
 };
+const startSession = (token, refreshToken) => {
+  clearToken();
+  localStorage.setItem(SESSION_KEY, crypto.getRandomValues(new Uint32Array(4)).join("-"));
+  setToken(token, refreshToken);
+};
 export const clearToken = () => {
+  localStorage.removeItem(REFRESH_PENDING_KEY);
+  localStorage.removeItem(SESSION_KEY);
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 };
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
+  timeout: 15000,
 });
 
-api.interceptors.request.use((config) => {
+/** @typedef {import("axios").InternalAxiosRequestConfig & {_retry?: boolean, _sessionId?: string | null}} SessionRequest */
+api.interceptors.request.use(/** @param {SessionRequest} config */ (config) => {
+  if (config._retry && config._sessionId !== getSessionId()) throw new Error("Session changed");
+  config._sessionId = getSessionId();
   const token = getToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -26,7 +40,55 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-let refreshPromise = null;
+const requestError = (error) => Object.assign(new Error(
+  error.response?.data?.message || error.response?.data?.error || error.message || "Request failed"
+), { status: error.response?.status });
+
+const endSession = () => {
+  clearToken();
+  disconnectSocket();
+  if (!window.location.pathname.startsWith("/login")) window.location.assign("/login");
+};
+
+async function refreshSession(request) {
+  if (!navigator.locks) {
+    endSession();
+    throw new Error("Sign in again to continue");
+  }
+  return navigator.locks.request("fwork-refresh-session", async () => {
+    if (request._sessionId !== getSessionId()) throw new Error("Session changed");
+    const token = getToken();
+    const refreshToken = getRefreshToken();
+    if (!token || !refreshToken) throw new Error("Session ended");
+    if (request.headers.Authorization !== `Bearer ${token}`) return token;
+    if (localStorage.getItem(REFRESH_PENDING_KEY)) {
+      endSession();
+      throw new Error("Sign in again to continue");
+    }
+
+    // A refresh with no response may already have consumed this token.
+    localStorage.setItem(REFRESH_PENDING_KEY, "1");
+    try {
+      const response = await axios.post(`${api.defaults.baseURL}/auth/refresh`, { refreshToken },
+        { timeout: api.defaults.timeout });
+      const { accessToken, refreshToken: rotated } = response.data?.data || response.data;
+      if (request._sessionId !== getSessionId() || getRefreshToken() !== refreshToken) {
+        throw new Error("Session changed");
+      }
+      if (!accessToken || !rotated) throw new Error("Invalid refresh response");
+      setToken(accessToken, rotated);
+      localStorage.removeItem(REFRESH_PENDING_KEY);
+      return accessToken;
+    } catch (error) {
+      if (request._sessionId === getSessionId() && getRefreshToken() === refreshToken
+          && [401, 403, 404].includes(error.response?.status)) {
+        endSession();
+      }
+      throw requestError(error);
+    }
+  });
+}
+
 
 // Unwrap backend ApiResponse<T> format: { success, status, message, data }
 api.interceptors.response.use(
@@ -47,61 +109,16 @@ api.interceptors.response.use(
       originalRequest?.url?.includes("/auth/register") ||
       originalRequest?.url?.includes("/auth/refresh");
 
-    // Silently refresh token on 401 if refresh token is available
-    if (error.response?.status === 401 && !originalRequest?._retry && !isAuthUrl) {
-      const refreshToken = getRefreshToken();
-      if (refreshToken) {
+    if (error.response?.status === 401 && !isAuthUrl && originalRequest?._sessionId === getSessionId()) {
+      if (originalRequest && !originalRequest._retry && getRefreshToken()) {
         originalRequest._retry = true;
-        if (!refreshPromise) {
-          refreshPromise = axios
-            .post(`${api.defaults.baseURL}/auth/refresh`, { refreshToken })
-            .then((res) => {
-              const data = res.data?.data || res.data;
-              const newToken = data?.accessToken;
-              const newRefreshToken = data?.refreshToken;
-              if (newToken) {
-                setToken(newToken, newRefreshToken);
-                return newToken;
-              }
-              throw new Error("No access token returned");
-            })
-            .catch((err) => {
-              clearToken();
-              try { disconnectSocket(); } catch {}
-              if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-                window.location.assign("/login");
-              }
-              return Promise.reject(err);
-            })
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
-
-        try {
-          const newToken = await refreshPromise;
-          originalRequest.headers.Authorization = `Bearer ${newToken}`;
-          return api(originalRequest);
-        } catch {
-          // Handled inside refreshPromise
-        }
+        const token = await refreshSession(originalRequest);
+        originalRequest.headers.Authorization = `Bearer ${token}`;
+        return api(originalRequest);
       }
+      endSession();
     }
-
-    const message =
-      error.response?.data?.message ||
-      error.response?.data?.error ||
-      error.message ||
-      "Something went wrong";
-
-    if (error.response?.status === 401 && (originalRequest?._retry || isAuthUrl || !getRefreshToken() || !getToken())) {
-      clearToken();
-      try { disconnectSocket(); } catch {}
-      if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-        window.location.assign("/login");
-      }
-    }
-    return Promise.reject(new Error(message));
+    throw requestError(error);
   }
 );
 
@@ -111,19 +128,19 @@ export const authApi = {
   register: (data) =>
     api.post("/auth/register", data).then((res) => {
       const token = res?.accessToken || res?.token;
-      if (token) setToken(token, res?.refreshToken);
+      if (token) startSession(token, res?.refreshToken);
       return { token, refreshToken: res?.refreshToken, user: res?.user || res };
     }),
   login: (data) =>
     api.post("/auth/login", data).then((res) => {
       const token = res?.accessToken || res?.token;
-      if (token) setToken(token, res?.refreshToken);
+      if (token) startSession(token, res?.refreshToken);
       return { token, refreshToken: res?.refreshToken, user: res?.user || res };
     }),
   google: (idToken) =>
     api.post("/auth/google", { token: idToken }).then((res) => {
       const token = res?.accessToken || res?.token;
-      if (token) setToken(token, res?.refreshToken);
+      if (token) startSession(token, res?.refreshToken);
       return { token, refreshToken: res?.refreshToken, user: res?.user || res };
     }),
   me: () => api.get("/auth/me"),
@@ -151,7 +168,7 @@ export const workspaceApi = {
   addMember: (id, data) => api.post(`/workspaces/${id}/members`, data),
   removeMember: (workspaceId, userId) => api.delete(`/workspaces/${workspaceId}/members/${userId}`),
   sendInvitation: (id, data) => api.post(`/workspaces/${id}/invitations`, data),
-  acceptInvitation: (token) => api.post(`/invitations/accept?token=${token}`),
+  acceptInvitation: (token) => api.post("/invitations/accept", null, { params: { token } }),
   updateMemberRole: (id, data) => api.patch(`/workspaces/${id}/members/role`, data),
   transferOwnership: (id, data) => api.post(`/workspaces/${id}/transfer-ownership`, data),
 };
@@ -205,8 +222,8 @@ export const notificationApi = {
 };
 
 export const aiApi = {
-  generateTasks: (boardId, data) =>
-    api.post(`/boards/${boardId}/ai/generate-tasks`, data),
+  generateTasks: (boardId, data, key = undefined) =>
+    api.post(`/boards/${boardId}/ai/generate-tasks`, data, key ? { headers: { "Idempotency-Key": key } } : undefined),
   breakdown: (boardId, data) =>
     api.post(`/boards/${boardId}/ai/breakdown`, data),
   summary: (boardId) =>

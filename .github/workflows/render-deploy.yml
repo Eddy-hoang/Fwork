@@ -1,23 +1,94 @@
-name: Deploy to Render
+name: Verify and deploy
 
 on:
+  pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            extension/package-lock.json
+      - name: Verify backend
+        working-directory: backend
+        run: bash mvnw --batch-mode verify
+      - name: Verify frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          node --experimental-vm-modules --test ../scripts/refresh-session.test.mjs
+          npm run build
+          npm audit --audit-level=high
+      - name: Type-check and build extension
+        working-directory: extension
+        run: |
+          npm ci
+          npm run build
+          npm audit --audit-level=high
+      - name: Validate and build Compose
+        run: |
+          export DB_PASSWORD="$(openssl rand -hex 32)"
+          export JWT_SECRET="$(openssl rand -base64 48)"
+          docker compose -p fwork config -q
+          docker compose -p fwork build
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: fwork-backend:latest
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Scan frontend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: fwork-frontend:latest
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Smoke test through Nginx
+        run: |
+          export DB_PASSWORD="$(openssl rand -hex 32)"
+          export JWT_SECRET="$(openssl rand -base64 48)"
+          trap 'docker compose -p fwork down' EXIT
+          docker compose -p fwork up -d --no-build
+          node scripts/smoke.mjs
+      - name: Type-check frontend JavaScript
+        working-directory: frontend
+        run: >
+          node ../extension/node_modules/typescript/bin/tsc
+          --allowJs --checkJs --noEmit --jsx react-jsx --module ESNext --moduleResolution bundler
+          --target ES2022 --skipLibCheck --types vite/client src/main.jsx
+
   deploy:
-    name: Trigger Render Deploy Hook
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Deploy
+      - name: Trigger Render deployment
         env:
           DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
-          if [ -z "$DEPLOY_HOOK" ]; then
-            echo "::error::Secret RENDER_DEPLOY_HOOK is not set!"
-            exit 1
-          fi
-          curl -f -s -S -X POST "$DEPLOY_HOOK"
-          echo "Deploy hook triggered successfully!"
+          test -n "$DEPLOY_HOOK"
+          curl --fail --silent --show-error --max-time 30 -X POST --url-query "ref=$GITHUB_SHA" "$DEPLOY_HOOK" > /dev/null

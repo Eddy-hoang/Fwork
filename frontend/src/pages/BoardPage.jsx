@@ -77,7 +77,8 @@ const BoardPage = () => {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
         <p className="text-lg font-semibold">Couldn’t load this board</p>
-        <p className="text-muted">{b.error}</p>
+        <p className="text-muted" role="alert">{b.error}</p>
+        <Button onClick={() => b.retry()}>Retry</Button>
         <Link to="/dashboard"><Button variant="outline">Back to dashboard</Button></Link>
       </div>
     );

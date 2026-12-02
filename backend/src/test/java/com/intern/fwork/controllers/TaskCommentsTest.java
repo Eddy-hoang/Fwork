@@ -230,7 +230,7 @@ public class TaskCommentsTest {
         // Member creates a comment
         UUID commentId = createCommentAs(memberUser, "Original content");
 
-        // Author can edit own comment
+        // Comments are immutable, including for the author
         authenticate(memberUser);
         UpdateCommentRequest updateReq = new UpdateCommentRequest();
         updateReq.setContent("Updated content");
@@ -238,8 +238,7 @@ public class TaskCommentsTest {
                         .with(authentication(currentAuth))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateReq)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content", is("Updated content")));
+                .andExpect(status().isForbidden());
 
         // ADMIN (non-author) cannot edit the comment -> 403
         authenticate(adminUser);
@@ -280,25 +279,25 @@ public class TaskCommentsTest {
                         .with(authentication(currentAuth)))
                 .andExpect(status().isForbidden());
 
-        // ADMIN can delete any comment
+        // Comment deletion is disabled even for administrators
         authenticate(adminUser);
         mockMvc.perform(delete("/api/comments/" + memberCommentId)
                         .with(authentication(currentAuth)))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
 
-        // Verify comment is gone
+        // Verify the comment is still present
         authenticate(memberUser);
         mockMvc.perform(get("/api/tasks/" + taskA.getId() + "/comments")
                         .with(authentication(currentAuth)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content", hasSize(0)));
+                .andExpect(jsonPath("$.data.content", hasSize(1)));
 
-        // Author can delete own comment
+        // The same retention policy applies to the author
         UUID ownCommentId = createCommentAs(memberUser, "My own comment");
         authenticate(memberUser);
         mockMvc.perform(delete("/api/comments/" + ownCommentId)
                         .with(authentication(currentAuth)))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
     }
 
     @Test

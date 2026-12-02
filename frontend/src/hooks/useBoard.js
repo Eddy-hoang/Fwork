@@ -45,10 +45,10 @@ export const useBoard = (boardId) => {
   const [columns, setColumns] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [members, setMembers] = useState([]);
-  const [role, setRole] = useState("MEMBER");
+  const role = "MEMBER";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [presence, setPresence] = useState([]);
+  const presence = [];
   const [completedIds, setCompletedIds] = useState(() => getCompletedTasks());
 
   const upsertTask = useCallback((task) => {
@@ -76,8 +76,8 @@ export const useBoard = (boardId) => {
       // Fetch board, columns, and tasks in parallel
       const [boardRes, colsRes, tasksRes] = await Promise.all([
         boardApi.get(boardId),
-        columnApi.list(boardId).catch(() => []),
-        api.get(`/boards/${boardId}/tasks`).catch(() => []),
+        columnApi.list(boardId),
+        api.get(`/boards/${boardId}/tasks`),
       ]);
 
       const bData = boardRes?.board || boardRes;
@@ -149,7 +149,7 @@ export const useBoard = (boardId) => {
         default:
           loadBoardData({ silent: true });
       }
-    });
+    }, () => loadBoardData({ silent: true }));
 
     return () => {
       if (subscription && subscription.unsubscribe) {
@@ -372,6 +372,7 @@ export const useBoard = (boardId) => {
     role,
     loading,
     error,
+    retry: loadBoardData,
     presence,
     setBoard,
     setMembers,

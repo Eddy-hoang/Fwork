@@ -31,8 +31,8 @@ public class AIController {
             if (str.isEmpty() || "null".equalsIgnoreCase(str) || "undefined".equalsIgnoreCase(str)) return null;
             try {
                 return UUID.fromString(str);
-            } catch (Exception e) {
-                return null;
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid resource ID");
             }
         }
     }
@@ -49,8 +49,8 @@ public class AIController {
             if (str.isEmpty() || "null".equalsIgnoreCase(str) || "undefined".equalsIgnoreCase(str)) return null;
             try {
                 return UUID.fromString(str);
-            } catch (Exception e) {
-                return null;
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid resource ID");
             }
         }
     }
@@ -58,12 +58,13 @@ public class AIController {
     @PostMapping("/generate-tasks")
     public ApiResponse<Map<String, Object>> generateTasks(
             @PathVariable UUID boardId,
+            @RequestHeader(value = "Idempotency-Key", required = false) UUID idempotencyKey,
             @RequestBody(required = false) GenerateTasksRequest request
     ) {
         String goal = request != null ? request.getGoal() : null;
         Integer count = request != null ? request.getCount() : 6;
         UUID columnId = request != null ? request.getTargetColumnId() : null;
-        return ApiResponse.success(aiService.generateTasks(boardId, goal, count, columnId));
+        return ApiResponse.success(aiService.generateTasks(boardId, goal, count, columnId, idempotencyKey));
     }
 
     @PostMapping("/breakdown")

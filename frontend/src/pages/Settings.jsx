@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { LogOut, Command, Zap, FolderKanban, CheckSquare, Users, Edit2, Camera, Trash2 } from "lucide-react";
+import { LogOut, Command, FolderKanban, CheckSquare, Users, Edit2, Camera, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/AuthContext";
 import { useLayout } from "../components/layout/AppLayout";

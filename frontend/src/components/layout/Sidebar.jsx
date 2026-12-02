@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  Plus, LayoutDashboard, Zap, CheckSquare, Calendar, Users, Settings,
-  ChevronLeft, ChevronRight, HelpCircle, LogOut, Sparkles,
+  Plus, LayoutDashboard, CheckSquare, Calendar, Users, Settings,
+  ChevronLeft, ChevronRight, HelpCircle, LogOut,
 } from "lucide-react";
 import { useBoards } from "../../context/BoardsContext";
 import { useAuth } from "../../context/AuthContext";

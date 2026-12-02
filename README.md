@@ -16,7 +16,7 @@
   <a href="https://spring.io/projects/spring-boot"><img src="https://img.shields.io/badge/Spring%20Boot-4.1.0-6DB33F?style=flat-square&logo=springboot" alt="Spring Boot" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19.2-61DAFB?style=flat-square&logo=react" alt="React" /></a>
   <a href="https://vitejs.dev/"><img src="https://img.shields.io/badge/Vite-8.0-646CFF?style=flat-square&logo=vite" alt="Vite" /></a>
-  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-336791?style=flat-square&logo=postgresql" alt="PostgreSQL" /></a>
+  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-15-336791?style=flat-square&logo=postgresql" alt="PostgreSQL" /></a>
   <a href="https://redis.io/"><img src="https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis" alt="Redis" /></a>
   <img src="https://img.shields.io/badge/Extension-Manifest%20V3-blue?style=flat-square&logo=googlechrome" alt="Extension Manifest V3" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License" />
@@ -108,7 +108,7 @@
 │                   ┌──────────────────────┴──────────────────────┐                      │
 │                   ▼                                             ▼                      │
 │       ┌────────────────────────┐                   ┌────────────────────────┐          │
-│       │  Redis 7 Cache Cluster │                   │   PostgreSQL 16 DB     │          │
+│       │  Redis 7 Cache Cluster │                   │   PostgreSQL 15 DB     │          │
 │       │  - ZSET Sliding Window │                   │  - JPA Dynamic Graphs  │          │
 │       │  - Two-tier App Cache  │                   │  - JSONB Metadata      │          │
 │       │  - In-Memory Fallback  │                   │  - Audit Trail Log     │          │
@@ -189,7 +189,7 @@
 | | Spring Security | 6 | Lớp bảo vệ xác thực JWT Stateless & phân quyền RBAC |
 | | Spring Data JPA | 3.x | Quản trị thực thể quan hệ, Dynamic EntityGraph |
 | | Spring AI | 2.0.0 | Giao tiếp chuẩn hóa với Google Gemini API |
-| **Database** | PostgreSQL | 16 | Hệ quản trị CSDL quan hệ tin cậy, lưu trữ JSONB linh hoạt |
+| **Database** | PostgreSQL | 15 | Hệ quản trị CSDL quan hệ tin cậy, lưu trữ JSONB linh hoạt |
 | **Cache & Limiter** | Redis | 7 (Alpine) | Bộ nhớ đệm tốc độ cao, ZSET cho Sliding Window Limiter |
 | **Real-time Engine**| WebSocket + STOMP | — | Kết nối hai chiều với cơ chế fallback SockJS |
 | **Frontend Core** | React | 19.2 | Phiên bản React mới nhất với Actions và Compiler |
@@ -451,7 +451,7 @@ REDIS_SSL=false
 # =================================================================
 # 3. XÁC THỰC BẢO MẬT JWT (HMAC-SHA256)
 # =================================================================
-# Chuỗi Secret tối thiểu 256-bit (Base64 encoded) - Tạo nhanh bằng lệnh: openssl rand -base64 64
+# Chuỗi Secret tối thiểu 256-bit (Base64 encoded) - Tạo nhanh bằng lệnh: openssl rand -base64 48
 JWT_SECRET=your_base64_encoded_jwt_secret_key_minimum_256_bits_here
 # Thời gian sống của Access Token: 900,000 ms (15 phút)
 JWT_EXPIRATION=900000
@@ -478,6 +478,10 @@ CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000,https://fwork-w
 ---
 
 ## 7. Hướng dẫn cài đặt & Khởi chạy
+
+Đặt `JWT_SECRET` thành chuỗi Base64 sinh từ ít nhất 32 byte ngẫu nhiên. Khi bật Google Sign-In trên web, cấu hình `VITE_GOOGLE_CLIENT_ID` lúc build và `GOOGLE_CLIENT_ID` ở backend cho cùng audience. Cổng PostgreSQL, Redis và backend trong Compose chỉ bind loopback. Với volume dữ liệu có sẵn, thực hiện baseline và phục hồi thử theo [hướng dẫn nâng cấp PostgreSQL](docs/remediation/DATABASE_UPGRADE.md).
+
+Deploy Render từ GitHub Actions cần chạy workflow thủ công trên `main`. Workflow chạy kiểm thử, build, quét dependency và smoke local trước khi gọi hook.
 
 ### Phương án A: Khởi chạy toàn bộ hệ thống bằng Docker Compose (Khuyên dùng)
 
@@ -515,11 +519,11 @@ docker compose down
 
 #### Bước 1: Khởi động PostgreSQL và Redis qua Docker nhanh
 ```bash
-# Chạy PostgreSQL 16
-docker run --name fwork-postgres -e POSTGRES_DB=Fwork -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres:16-alpine
+# Chạy PostgreSQL 15
+docker run --name fwork-postgres -e POSTGRES_DB=Fwork -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 -d postgres:15-alpine
 
 # Chạy Redis 7
-docker run --name fwork-redis -p 6379:6379 -d redis:7-alpine
+docker run --name fwork-redis -p 127.0.0.1:6379:6379 -d redis:7-alpine
 ```
 
 #### Bước 2: Chạy Backend (Spring Boot 4.1)

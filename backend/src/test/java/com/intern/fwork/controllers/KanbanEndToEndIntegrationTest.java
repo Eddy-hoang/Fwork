@@ -176,32 +176,15 @@ public class KanbanEndToEndIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         UUID boardId = UUID.fromString(objectMapper.readTree(boardRes).path("data").path("id").asText());
 
-        // 6. Create BoardColumns (TODO, IN PROGRESS, Review, Done)
-        // ADMIN creates columns
-        authenticate(adminUser);
-
-        CreateBoardColumnRequest colReq = new CreateBoardColumnRequest();
-        colReq.setName("TODO");
-        colReq.setPosition(0);
-
-        String col1Res = mockMvc.perform(post("/api/boards/" + boardId + "/columns")
-                        .with(authentication(currentAuth))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(colReq)))
-                .andExpect(status().isCreated())
+        String columnsResponse = mockMvc.perform(get("/api/boards/" + boardId + "/columns")
+                        .with(authentication(currentAuth)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].name", contains("Todo", "In Progress", "Review", "Done")))
+                .andExpect(jsonPath("$.data[*].position", contains(0, 1, 2, 3)))
                 .andReturn().getResponse().getContentAsString();
-        UUID todoColId = UUID.fromString(objectMapper.readTree(col1Res).path("data").path("id").asText());
-
-        colReq.setName("IN PROGRESS");
-        colReq.setPosition(1);
-
-        String col2Res = mockMvc.perform(post("/api/boards/" + boardId + "/columns")
-                        .with(authentication(currentAuth))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(colReq)))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-        UUID inProgressColId = UUID.fromString(objectMapper.readTree(col2Res).path("data").path("id").asText());
+        var columns = objectMapper.readTree(columnsResponse).path("data");
+        UUID todoColId = UUID.fromString(columns.get(0).path("id").asText());
+        UUID inProgressColId = UUID.fromString(columns.get(1).path("id").asText());
 
         // 7. Create Tasks
         // MEMBER creates task in TODO column

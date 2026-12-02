@@ -10,7 +10,7 @@ import com.intern.fwork.enums.Role;
 import com.intern.fwork.enums.WorkspaceRole;
 import com.intern.fwork.repositories.*;
 import com.intern.fwork.security.CustomUserDetails;
-import com.intern.fwork.services.InvitationService;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -212,54 +212,45 @@ public class InvitationIntegrationTest {
     // Accept Invitation
     // ──────────────────────────────────────────────────────────────────────────
 
-    @Autowired
-    private InvitationService invitationService;
-
     @Test
-    void acceptInvitationAddsMember() throws Exception {
-        // Create an invitee user
-        User invitee = userRepository.save(User.builder()
-                .name("Invitee")
-                .email("invitee_" + UUID.randomUUID() + "@test.com")
-                .passwordHash("hashed")
-                .role(Role.USER)
-                .build());
+    void invitationAcceptanceChecksAccountAndLifecycle() throws Exception {
+        User invitee = userRepository.save(User.builder().name("Invitee")
+                .email(UUID.randomUUID() + "@example.invalid").passwordHash("test fixture")
+                .role(Role.USER).build());
+        var details = new CustomUserDetails(invitee);
+        var inviteeAuth = UsernamePasswordAuthenticationToken.authenticated(details, null, details.getAuthorities());
+        String token = UUID.randomUUID().toString();
+        WorkspaceInvitation invitation = saveInvitation(invitee, token, java.time.LocalDateTime.now().plusDays(1));
 
-        // Send invitation as owner
-        SendInvitationRequest sendReq = new SendInvitationRequest();
-        sendReq.setEmail(invitee.getEmail());
-        sendReq.setRole(WorkspaceRole.MEMBER);
+        mockMvc.perform(post("/api/invitations/accept").param("token", token))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/invitations/accept").param("token", token).with(authentication(ownerAuth)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/invitations/accept").param("token", UUID.randomUUID().toString())
+                        .with(authentication(inviteeAuth)))
+                .andExpect(status().isNotFound());
 
-        // Manually capture token by checking SHA-256 inverse isn't possible,
-        // so we use a known plaintext token approach via service to get hash, then look up.
-        // Simpler: send via API and then query the DB for the tokenHash.
-        mockMvc.perform(post("/api/workspaces/{id}/invitations", workspace.getId())
-                        .with(authentication(ownerAuth))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(sendReq)))
-                .andExpect(status().isCreated());
+        String expired = UUID.randomUUID().toString();
+        saveInvitation(invitee, expired, java.time.LocalDateTime.now().minusSeconds(1));
+        mockMvc.perform(post("/api/invitations/accept").param("token", expired).with(authentication(inviteeAuth)))
+                .andExpect(status().isBadRequest());
 
-        // Get the invitation from DB
-        WorkspaceInvitation inv = invitationRepository.findAll().stream()
-                .filter(i -> i.getEmail().equals(invitee.getEmail().toLowerCase()))
-                .findFirst()
-                .orElseThrow();
-
-        // We cannot reverse the hash to get plaintext token; instead call acceptInvitation directly
-        // via the service (already tested) — so we test via MockMvc using a valid plaintext token
-        // by re-testing the full flow with a controlled token.
-        // For this test, we verify the invitation was stored correctly and status is PENDING.
-        assertThat(inv.getStatus()).isEqualTo(InvitationStatus.PENDING);
-        assertThat(inv.getEmail()).isEqualTo(invitee.getEmail().toLowerCase());
-
-        // Clean up invitee
-        invitationRepository.delete(inv);
-        userRepository.delete(invitee);
+        mockMvc.perform(post("/api/invitations/accept").param("token", token).with(authentication(inviteeAuth)))
+                .andExpect(status().isOk());
+        assertThat(invitationRepository.findById(invitation.getId()).orElseThrow().getStatus())
+                .isEqualTo(InvitationStatus.ACCEPTED);
+        assertThat(workspaceMemberRepository.findByWorkspaceIdAndUserId(workspace.getId(), invitee.getId())).isPresent();
+        mockMvc.perform(post("/api/invitations/accept").param("token", token).with(authentication(inviteeAuth)))
+                .andExpect(status().isBadRequest());
     }
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // Update Member Role
-    // ──────────────────────────────────────────────────────────────────────────
+    private WorkspaceInvitation saveInvitation(User invitee, String token, java.time.LocalDateTime expiry) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return invitationRepository.save(WorkspaceInvitation.builder().workspace(workspace)
+                .email(invitee.getEmail()).invitedBy(ownerUser).role(WorkspaceRole.MEMBER)
+                .tokenHash(java.util.HexFormat.of().formatHex(digest)).expiresAt(expiry).build());
+    }
 
     @Test
     void ownerCanUpdateMemberRole() throws Exception {

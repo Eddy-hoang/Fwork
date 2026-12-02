@@ -7,7 +7,6 @@ import com.intern.fwork.dtos.request.UpdateProfileRequest;
 import com.intern.fwork.dtos.response.LoginResponse;
 import com.intern.fwork.dtos.response.RefreshTokenResponse;
 import com.intern.fwork.dtos.response.UserResponse;
-import com.intern.fwork.entities.RefreshToken;
 import com.intern.fwork.entities.User;
 import com.intern.fwork.enums.Role;
 import com.intern.fwork.exceptions.DuplicateResourceException;
@@ -25,6 +24,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import com.intern.fwork.repositories.WorkspaceRepository;
 import com.intern.fwork.repositories.WorkspaceMemberRepository;
@@ -76,11 +76,11 @@ public class AuthServiceImpl implements AuthService {
 
         CustomUserDetails userDetails = new CustomUserDetails(savedUser);
         String token = jwtService.generateToken(userDetails);
-        RefreshToken refreshToken = refreshTokenService.create(savedUser);
+        var refreshToken = refreshTokenService.create(savedUser);
 
         return LoginResponse.builder()
                 .accessToken(token)
-                .refreshToken(refreshToken.getToken())
+                .refreshToken(refreshToken.token())
                 .tokenType("Bearer")
                 .expiresIn(jwtService.getJwtExpiration() / 1000)
                 .user(userMapper.toResponse(savedUser))
@@ -105,11 +105,11 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("User {} logged in successfully", user.getEmail());
 
-        RefreshToken refreshToken = refreshTokenService.create(user);
+        var refreshToken = refreshTokenService.create(user);
 
         return LoginResponse.builder()
                 .accessToken(token)
-                .refreshToken(refreshToken.getToken())
+                .refreshToken(refreshToken.token())
                 .tokenType("Bearer")
                 .expiresIn(jwtService.getJwtExpiration() / 1000)
                 .user(userMapper.toResponse(user))
@@ -153,15 +153,16 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RefreshTokenResponse refresh(
             RefreshTokenRequest request
     ) {
-        RefreshToken rotatedRefreshToken =
+        var rotatedRefreshToken =
                 refreshTokenService.rotate(
                         request.getRefreshToken()
                 );
 
-        User user = rotatedRefreshToken.getUser();
+        User user = rotatedRefreshToken.user();
 
         CustomUserDetails userDetails =
                 new CustomUserDetails(user);
@@ -171,7 +172,7 @@ public class AuthServiceImpl implements AuthService {
 
         return RefreshTokenResponse.builder()
                 .accessToken(accessToken)
-                .refreshToken(rotatedRefreshToken.getToken())
+                .refreshToken(rotatedRefreshToken.token())
                 .tokenType("Bearer")
                 .expiresIn(jwtService.getJwtExpiration() / 1000)
                 .build();
@@ -282,11 +283,11 @@ public class AuthServiceImpl implements AuthService {
 
             CustomUserDetails userDetails = new CustomUserDetails(user);
             String token = jwtService.generateToken(userDetails);
-            RefreshToken refreshToken = refreshTokenService.create(user);
+            var refreshToken = refreshTokenService.create(user);
 
             return LoginResponse.builder()
                     .accessToken(token)
-                    .refreshToken(refreshToken.getToken())
+                    .refreshToken(refreshToken.token())
                     .tokenType("Bearer")
                     .expiresIn(jwtService.getJwtExpiration() / 1000)
                     .user(userMapper.toResponse(user))
@@ -343,12 +344,7 @@ public class AuthServiceImpl implements AuthService {
         if (baseSlug.isEmpty()) {
             baseSlug = "workspace";
         }
-        String slug = baseSlug;
-        int count = 1;
-        while (workspaceRepository.existsBySlug(slug)) {
-            slug = baseSlug + "-" + count;
-            count++;
-        }
+        String slug = baseSlug + "-" + user.getId();
 
         Workspace workspace = Workspace.builder()
                 .name(workspaceName)

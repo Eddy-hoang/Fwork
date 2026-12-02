@@ -4,6 +4,7 @@ import com.intern.fwork.dtos.request.CreateBoardRequest;
 import com.intern.fwork.dtos.request.UpdateBoardRequest;
 import com.intern.fwork.dtos.response.BoardResponse;
 import com.intern.fwork.entities.Board;
+import com.intern.fwork.entities.BoardColumn;
 import com.intern.fwork.entities.User;
 import com.intern.fwork.entities.Workspace;
 import com.intern.fwork.exceptions.BoardNotFoundException;
@@ -94,6 +95,10 @@ public class BoardServiceImpl implements BoardService {
             cacheManager.getCache("workspace").evict(workspace.getId());
         }
 
+        List<String> columnNames = List.of("Todo", "In Progress", "Review", "Done");
+        for (String name : columnNames) {
+            board.getColumns().add(BoardColumn.builder().name(name).position(board.getColumns().size()).board(board).build());
+        }
         return boardMapper.toResponse(boardRepository.save(board));
     }
 

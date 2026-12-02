@@ -103,7 +103,9 @@ const Topbar = ({ title, subtitle, actions, onCreateBoard }) => {
       await notificationApi.markAllAsRead();
       setUnreadCount(0);
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    } catch (err) {}
+    } catch (err) {
+      toast.error(err.message || "Could not mark notifications as read");
+    }
   };
 
   const handleDeleteNotification = async (id, isRead) => {

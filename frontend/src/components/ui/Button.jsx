@@ -26,8 +26,8 @@ const Button = ({
   variant = "primary",
   size = "md",
   loading = false,
-  className,
-  disabled,
+  className = "",
+  disabled = false,
   ...props
 }) => (
   <button

@@ -346,6 +346,13 @@ public class TaskFoundationTest {
                         .with(authentication(currentAuth))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(moveRequest)))
+                .andExpect(status().isForbidden());
+
+        authenticate(adminUser);
+        mockMvc.perform(patch("/api/tasks/" + task2Id + "/move")
+                        .with(authentication(currentAuth))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(moveRequest)))
                 .andExpect(status().isOk());
 
         // Verify columnA has only Task 1 (reindexed to pos 0)

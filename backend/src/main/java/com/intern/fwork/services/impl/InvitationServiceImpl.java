@@ -14,7 +14,6 @@ import com.intern.fwork.exceptions.BadRequestException;
 import com.intern.fwork.exceptions.DuplicateResourceException;
 import com.intern.fwork.exceptions.ForbiddenOperationException;
 import com.intern.fwork.exceptions.ResourceNotFoundException;
-import com.intern.fwork.repositories.UserRepository;
 import com.intern.fwork.repositories.WorkspaceInvitationRepository;
 import com.intern.fwork.repositories.WorkspaceMemberRepository;
 import com.intern.fwork.repositories.WorkspaceRepository;
@@ -47,7 +46,6 @@ public class InvitationServiceImpl implements InvitationService {
     private final WorkspaceInvitationRepository invitationRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final WorkspaceRepository workspaceRepository;
-    private final UserRepository userRepository;
     private final SecurityUtils securityUtils;
     private final AuditLogService auditLogService;
 
@@ -129,6 +127,11 @@ public class InvitationServiceImpl implements InvitationService {
         WorkspaceInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new ResourceNotFoundException("Invitation not found or already used"));
 
+        User invitee = securityUtils.getCurrentUser();
+        if (!invitation.getEmail().equalsIgnoreCase(invitee.getEmail()) || invitation.getWorkspace().isArchived()) {
+            throw new AccessDeniedException("Invitation does not apply to this account");
+        }
+
         if (invitation.getStatus() != InvitationStatus.PENDING) {
             throw new BadRequestException("Invitation is no longer pending (status: " + invitation.getStatus() + ")");
         }
@@ -137,11 +140,6 @@ public class InvitationServiceImpl implements InvitationService {
             invitationRepository.save(invitation);
             throw new BadRequestException("Invitation has expired");
         }
-
-        String email = invitation.getEmail();
-        User invitee = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "No user account found for " + email + ". Please register first."));
 
         UUID workspaceId = invitation.getWorkspace().getId();
 

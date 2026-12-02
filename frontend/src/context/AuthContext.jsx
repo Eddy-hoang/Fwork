@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { authApi, setToken, clearToken, getToken } from "../lib/api";
+import { authApi, clearToken, getToken } from "../lib/api";
 import { connectSocket, disconnectSocket } from "../lib/socket";
 
 const AuthContext = createContext(null);
@@ -8,26 +8,32 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Restore session on first load if a token is present.
-  useEffect(() => {
-    const token = getToken();
-    if (!token) {
+  const [restoreError, setRestoreError] = useState(null);
+
+  const restoreSession = useCallback(async () => {
+    if (!getToken()) {
       setLoading(false);
       return;
     }
-    authApi
-      .me()
-      .then((u) => {
-        setUser(u);
-        connectSocket();
-      })
-      .catch(() => clearToken())
-      .finally(() => setLoading(false));
+    setLoading(true);
+    setRestoreError(null);
+    try {
+      setUser(await authApi.me());
+      connectSocket();
+    } catch (error) {
+      if (getToken()) setRestoreError(error.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleAuth = useCallback(({ user, token, refreshToken }) => {
-    setToken(token, refreshToken);
+  useEffect(() => {
+    void restoreSession();
+  }, [restoreSession]);
+
+  const handleAuth = useCallback(({ user }) => {
     setUser(user);
+    setRestoreError(null);
     connectSocket();
     return user;
   }, []);
@@ -59,7 +65,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, loginWithGoogle, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, restoreError, restoreSession, login, register, logout, loginWithGoogle, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

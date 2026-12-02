@@ -16,6 +16,12 @@ public interface BoardRepository extends JpaRepository<Board, UUID> {
 
     List<Board> findByWorkspaceIdAndIsArchivedFalseOrderByPositionAsc(UUID workspaceId);
 
+    @Query("""
+            SELECT count(b) > 0 FROM Board b JOIN b.workspace w JOIN w.members m
+            WHERE b.id = :boardId AND m.user.id = :userId AND b.isArchived = false AND w.isArchived = false
+            """)
+    boolean isActiveBoardMember(@Param("boardId") UUID boardId, @Param("userId") UUID userId);
+
     @Query("SELECT DISTINCT b FROM Board b JOIN FETCH b.workspace w JOIN w.members m WHERE m.user.id = :userId AND b.isArchived = false AND w.isArchived = false")
     List<Board> findAllByMemberUserId(@Param("userId") UUID userId);
 

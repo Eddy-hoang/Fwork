@@ -1,5 +1,6 @@
 package com.intern.fwork.services.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.intern.fwork.dtos.response.TaskResponse;
@@ -15,17 +16,25 @@ import com.intern.fwork.repositories.TaskRepository;
 import com.intern.fwork.security.SecurityUtils;
 import com.intern.fwork.services.AIService;
 import com.intern.fwork.services.PermissionService;
+import com.intern.fwork.exceptions.BoardColumnNotFoundException;
 import com.intern.fwork.exceptions.BoardNotFoundException;
+import com.intern.fwork.exceptions.DuplicateResourceException;
+import com.intern.fwork.exceptions.TaskNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.*;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -40,6 +49,7 @@ public class AIServiceImpl implements AIService {
     private final ApplicationEventPublisher eventPublisher;
     private final CacheManager cacheManager;
     private final ChatModel chatModel;
+    private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private void evictDashboardCache(UUID boardId) {
@@ -49,7 +59,7 @@ public class AIServiceImpl implements AIService {
     }
 
     @Override
-    public Map<String, Object> generateTasks(UUID boardId, String goal, Integer count, UUID columnId) {
+    public Map<String, Object> generateTasks(UUID boardId, String goal, Integer count, UUID columnId, UUID idempotencyKey) {
         // RBAC: verify current user has access to this board's workspace
         User currentUser = securityUtils.getCurrentUser();
         com.intern.fwork.entities.Board board = boardRepository.findById(boardId)
@@ -57,9 +67,60 @@ public class AIServiceImpl implements AIService {
                 .orElseThrow(() -> new BoardNotFoundException("Board not found"));
         permissionService.checkWorkspaceAccess(board.getWorkspace().getId(), currentUser.getId());
 
+        BoardColumn targetColumn = columnId == null ? null : boardColumnRepository.findById(columnId)
+                .filter(column -> boardId.equals(column.getBoard().getId()))
+                .orElseThrow(() -> new BoardColumnNotFoundException("Column not found on board"));
+        if (targetColumn != null) {
+            permissionService.checkCreateTask(targetColumn.getId(), currentUser.getId());
+        }
+
         int n = (count == null || count <= 0) ? 6 : Math.min(count, 10);
         String promptGoal = (goal != null && !goal.isBlank()) ? goal.trim() : "Project Deliverables";
 
+        if (targetColumn == null || idempotencyKey == null) {
+            return generateTaskBatch(boardId, currentUser, targetColumn, promptGoal, n);
+        }
+
+        String fingerprint = fingerprint(columnId + ":" + n + ":" + promptGoal);
+        UUID userId = currentUser.getId();
+        int inserted = jdbc.update("""
+                INSERT INTO ai_task_batches (user_id, board_id, request_key, fingerprint)
+                VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+                """, userId, boardId, idempotencyKey, fingerprint);
+        try {
+            if (inserted == 0) {
+                var saved = jdbc.queryForMap("""
+                        SELECT fingerprint, response FROM ai_task_batches
+                        WHERE user_id = ? AND board_id = ? AND request_key = ?
+                        """, userId, boardId, idempotencyKey);
+                if (!fingerprint.equals(saved.get("fingerprint"))) {
+                    throw new DuplicateResourceException("Idempotency key already used for different task input");
+                }
+                return objectMapper.readValue((String) saved.get("response"), new TypeReference<>() {});
+            }
+            var response = generateTaskBatch(boardId, currentUser, targetColumn, promptGoal, n);
+            jdbc.update("""
+                    UPDATE ai_task_batches SET response = ?
+                    WHERE user_id = ? AND board_id = ? AND request_key = ?
+                    """, objectMapper.writeValueAsString(response), userId, boardId, idempotencyKey);
+            return response;
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Could not store or read AI task batch", exception);
+        }
+    }
+
+    private String fingerprint(String input) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 unavailable", exception);
+        }
+    }
+
+    private Map<String, Object> generateTaskBatch(UUID boardId, User currentUser, BoardColumn targetColumn,
+                                                String promptGoal, int n) {
+        UUID columnId = targetColumn == null ? null : targetColumn.getId();
         List<Map<String, Object>> resultTasks = new ArrayList<>();
 
         try {
@@ -83,7 +144,7 @@ public class AIServiceImpl implements AIService {
                 List<Map<String, String>> templates = objectMapper.readValue(responseText, new TypeReference<List<Map<String, String>>>() {});
 
                 if (columnId != null) {
-                    BoardColumn column = boardColumnRepository.findById(columnId).orElse(null);
+                    BoardColumn column = targetColumn;
                     if (column != null) {
                         int currentPos = taskRepository.findByColumnIdAndIsArchivedFalseOrderByPositionAsc(columnId).size();
 
@@ -143,8 +204,7 @@ public class AIServiceImpl implements AIService {
                 }
             }
         } catch (Exception e) {
-            System.err.println("Error calling Gemini API: " + e.getMessage());
-            e.printStackTrace();
+            log.warn("Gemini task generation unavailable ({})", e.getClass().getSimpleName());
         }
 
         // Fallback to static mock templates if Gemini fails
@@ -160,7 +220,7 @@ public class AIServiceImpl implements AIService {
 
         resultTasks.clear();
         if (columnId != null) {
-            BoardColumn column = boardColumnRepository.findById(columnId).orElse(null);
+            BoardColumn column = targetColumn;
             if (column != null) {
                 int currentPos = taskRepository.findByColumnIdAndIsArchivedFalseOrderByPositionAsc(columnId).size();
 
@@ -227,7 +287,9 @@ public class AIServiceImpl implements AIService {
 
         Task task = null;
         if (taskId != null) {
-            task = taskRepository.findById(taskId).orElse(null);
+            task = taskRepository.findById(taskId)
+                    .filter(candidate -> !candidate.isArchived() && boardId.equals(candidate.getColumn().getBoard().getId()))
+                    .orElseThrow(() -> new TaskNotFoundException("Task not found on board"));
         }
 
         String taskTitle = (task != null && task.getTitle() != null) ? task.getTitle() : "Task";
@@ -253,8 +315,7 @@ public class AIServiceImpl implements AIService {
                 return objectMapper.readValue(responseText, new TypeReference<List<Map<String, Object>>>() {});
             }
         } catch (Exception e) {
-            System.err.println("Error calling Gemini API for breakdown: " + e.getMessage());
-            e.printStackTrace();
+            log.warn("Gemini task breakdown unavailable ({})", e.getClass().getSimpleName());
         }
 
         // Fallback

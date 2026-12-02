@@ -30,9 +30,11 @@ const Login = () => {
   }, [loginWithGoogle, navigate, location.state]);
 
   useEffect(() => {
+    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+    if (!googleClientId) return;
+    let timer;
     const initializeGoogle = () => {
       if (window.google && window.google.accounts) {
-        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "870630656041-3g8n9o6eb5g8n265n1b00e3u5p9p6b0p.apps.googleusercontent.com";
         window.google.accounts.id.initialize({
           client_id: googleClientId,
           callback: handleGoogleSuccess,
@@ -48,15 +50,13 @@ const Login = () => {
           }
         );
       } else {
-        setTimeout(initializeGoogle, 100);
+        timer = setTimeout(initializeGoogle, 100);
       }
     };
 
     initializeGoogle();
+    return () => clearTimeout(timer);
   }, [handleGoogleSuccess]);
-
-  const fillDemo = () =>
-    setForm({ email: "alex@timetoprogram.com", password: "Test@1234" });
 
   const onSubmit = async (e) => {
     e.preventDefault();

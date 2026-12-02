@@ -45,11 +45,19 @@ const AIGenerateModal = ({ open, onClose, boardId, columns, defaultColumnId, onC
     setLoading(true);
     try {
       const targetCol = columnId || defaultColumnId || columns[0]?.id;
-      const res = await aiApi.generateTasks(boardId, {
+      if (!targetCol) throw new Error("Select a column before adding tasks");
+      const payload = {
         goal: goal.trim(),
         count: Number(count),
-        column_id: targetCol || undefined,
-      });
+        column_id: targetCol,
+      };
+      const digest = await crypto.subtle.digest("SHA-256",
+        new TextEncoder().encode(JSON.stringify([boardId, payload])));
+      const storageKey = `fwork-ai-batch:${new Uint8Array(digest).join(".")}`;
+      const key = sessionStorage.getItem(storageKey) || crypto.randomUUID();
+      sessionStorage.setItem(storageKey, key);
+      const res = await aiApi.generateTasks(boardId, payload, key);
+      sessionStorage.removeItem(storageKey);
       if (res && res.tasks && res.tasks.length > 0) {
         onCreated?.(res.tasks);
         toast.success(`Added ${res.tasks.length} tasks`);

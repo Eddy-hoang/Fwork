@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
-import api, { boardApi, columnApi, workspaceApi } from "../lib/api";
+import { useState, useEffect, useCallback } from "react";
+import toast from "react-hot-toast";
+import api, { columnApi, workspaceApi } from "../lib/api";
 import { useBoards } from "../context/BoardsContext";
 
 /**
@@ -17,24 +18,25 @@ export const useWorkspace = () => {
     loading: boardsLoading,
   } = useBoards();
 
-  const [tasks, setTasks] = useState([]);
-  const [members, setMembers] = useState([]);
+  const [taskSnapshot, setTaskSnapshot] = useState(null);
+  const [memberSnapshot, setMemberSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchMembers = async () => {
-    if (!currentWorkspace?.id) return;
+  const workspaceId = currentWorkspace?.id;
+  const fetchMembers = useCallback(async () => {
+    if (!workspaceId) return;
     try {
-      const res = await workspaceApi.getMembers(currentWorkspace.id);
-      if (Array.isArray(res)) setMembers(res);
+      const res = await workspaceApi.getMembers(workspaceId);
+      if (Array.isArray(res)) setMemberSnapshot({ workspaceId, members: res });
     } catch (e) {
       console.error("Failed to fetch workspace members", e);
     }
-  };
+  }, [workspaceId]);
 
   useEffect(() => {
     if (boardsLoading) return;
     if (!boards || !boards.length) {
-      setTasks([]);
+      setTaskSnapshot({ workspaceId, tasks: [] });
       setLoading(false);
       return;
     }
@@ -43,71 +45,67 @@ export const useWorkspace = () => {
     setLoading(true);
 
     Promise.all(
-      boards.map(async (b) => {
-        try {
-          const [colsRes, tasksRes] = await Promise.all([
-            columnApi.list(b.id).catch(() => []),
-            api.get(`/boards/${b.id}/tasks`).catch(() => []),
-          ]);
+      boards.filter((board) => board.workspaceId === workspaceId).map(async (b) => {
+        const [colsRes, tasksRes] = await Promise.all([
+          columnApi.list(b.id),
+          api.get(`/boards/${b.id}/tasks`),
+        ]);
 
-          const board = b;
-          const rawCols = Array.isArray(colsRes) ? colsRes : (colsRes?.data || []);
-          const rawTasks = Array.isArray(tasksRes) ? tasksRes : (tasksRes?.data || []);
+        const board = b;
+        const rawCols = Array.isArray(colsRes) ? colsRes : (colsRes?.data || []);
+        const rawTasks = Array.isArray(tasksRes) ? tasksRes : (tasksRes?.data || []);
 
-          const colTitleMap = {};
-          rawCols.forEach((c) => {
-            const cId = c.id;
-            const cTitle = c.title || c.name || "Untitled";
-            if (cId) colTitleMap[cId] = cTitle;
-          });
+        const colTitleMap = {};
+        rawCols.forEach((c) => {
+          const cId = c.id;
+          const cTitle = c.title || c.name || "Untitled";
+          if (cId) colTitleMap[cId] = cTitle;
+        });
 
-          const boardTasks = rawTasks.map((t) => {
-            const colId = t.column_id || t.columnId;
-            const assigneeId = t.assignee_id || t.assigneeId || (typeof t.assignee === "object" ? t.assignee?.id : t.assignee);
-            const dueDate = t.due_date || t.dueDate;
-            return {
-              ...t,
-              board_id: board.id,
-              board_title: board.title,
-              board_color: board.color,
-              column_id: colId,
-              columnId: colId,
-              assignee_id: assigneeId,
-              assigneeId: assigneeId,
-              due_date: dueDate,
-              dueDate: dueDate,
-              status: colTitleMap[colId] || "",
-            };
-          });
+        const boardTasks = rawTasks.map((t) => {
+          const colId = t.column_id || t.columnId;
+          const assigneeId = t.assignee_id || t.assigneeId || (typeof t.assignee === "object" ? t.assignee?.id : t.assignee);
+          const dueDate = t.due_date || t.dueDate;
+          return {
+            ...t,
+            board_id: board.id,
+            board_title: board.title,
+            board_color: board.color,
+            column_id: colId,
+            columnId: colId,
+            assignee_id: assigneeId,
+            assigneeId: assigneeId,
+            due_date: dueDate,
+            dueDate: dueDate,
+            status: colTitleMap[colId] || "",
+          };
+        });
 
-          return boardTasks;
-        } catch (e) {
-          console.error(`Error fetching data for board ${b.id}:`, e);
-          return [];
-        }
+        return boardTasks;
       })
     ).then((results) => {
       if (cancelled) return;
       const allTasks = results.flat().filter(Boolean);
-      setTasks(allTasks);
-      setLoading(false);
+      setTaskSnapshot({ workspaceId, tasks: allTasks });
+    }).catch(() => {
+      if (!cancelled) toast.error("Could not load workspace tasks");
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [boards, boardsLoading]);
+  }, [boards, boardsLoading, workspaceId]);
 
   // Fetch workspace members when currentWorkspace changes
   useEffect(() => {
-    if (currentWorkspace?.id) {
-      fetchMembers();
-    }
-  }, [currentWorkspace?.id]);
+    fetchMembers();
+  }, [fetchMembers]);
 
   return {
-    tasks,
-    members,
+    tasks: workspaceId && taskSnapshot?.workspaceId === workspaceId ? taskSnapshot.tasks : [],
+    members: workspaceId && memberSnapshot?.workspaceId === workspaceId ? memberSnapshot.members : [],
     boards,
     workspaces,
     currentWorkspace,

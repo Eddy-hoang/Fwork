@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval,
-  addMonths, subMonths, format, isSameMonth, isToday,
+  addMonths, subMonths, format, isSameMonth, isToday, isValid,
 } from "date-fns";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
 import { useLayout } from "../components/layout/AppLayout";
@@ -35,10 +35,10 @@ const Calendar = () => {
     myTasks.forEach((t) => {
       const d = t.due_date || t.dueDate;
       if (!d) return;
-      try {
-        const key = format(new Date(d), "yyyy-MM-dd");
-        (map[key] ||= []).push(t);
-      } catch (e) {}
+      const date = new Date(d);
+      if (!isValid(date)) return;
+      const key = format(date, "yyyy-MM-dd");
+      (map[key] ||= []).push(t);
     });
     return map;
   }, [myTasks]);

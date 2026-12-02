@@ -48,4 +48,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // JWT auth interceptor áp dụng cho mọi frame CONNECT và SUBSCRIBE
         registration.interceptors(webSocketChannelInterceptor);
     }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(webSocketChannelInterceptor.boardDelivery());
+    }
 }

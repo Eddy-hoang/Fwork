@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.intern.fwork.dtos.request.LoginRequest;
 import com.intern.fwork.dtos.request.RefreshTokenRequest;
 import com.intern.fwork.dtos.request.RegisterRequest;
-import com.intern.fwork.entities.User;
-import com.intern.fwork.enums.Role;
 import com.intern.fwork.repositories.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,10 +11,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.http.MediaType;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 import static org.hamcrest.Matchers.*;
@@ -27,7 +23,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Transactional
 public class AuthIntegrationTest {
 
     private MockMvc mockMvc;
@@ -45,19 +40,9 @@ public class AuthIntegrationTest {
     private WorkspaceMemberRepository workspaceMemberRepository;
 
     @Autowired
-    private BoardRepository boardRepository;
-
-    @Autowired
-    private BoardColumnRepository boardColumnRepository;
-
-    @Autowired
-    private TaskRepository taskRepository;
-
-    @Autowired
     private RefreshTokenRepository refreshTokenRepository;
 
-    @Autowired
-    private PasswordEncoder passwordEncoder;
+    private final String email = java.util.UUID.randomUUID() + "@example.invalid";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -67,13 +52,19 @@ public class AuthIntegrationTest {
                 .apply(springSecurity())
                 .build();
 
-        taskRepository.deleteAll();
-        boardColumnRepository.deleteAll();
-        boardRepository.deleteAll();
-        workspaceMemberRepository.deleteAll();
-        workspaceRepository.deleteAll();
-        refreshTokenRepository.deleteAll();
-        userRepository.deleteAll();
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void cleanUp() {
+        userRepository.findByEmail(email).ifPresent(user -> {
+            refreshTokenRepository.deleteAll(refreshTokenRepository.findAllByUser(user));
+            for (var membership : workspaceMemberRepository.findByUserId(user.getId())) {
+                var workspace = membership.getWorkspace();
+                workspaceMemberRepository.delete(membership);
+                workspaceRepository.deleteById(workspace.getId());
+            }
+            userRepository.delete(user);
+        });
     }
 
     @Test
@@ -81,7 +72,7 @@ public class AuthIntegrationTest {
         // --- 1. REGISTER ---
         RegisterRequest registerReq = new RegisterRequest();
         registerReq.setName("Alice Test");
-        registerReq.setEmail("alice@fwork.com");
+        registerReq.setEmail(email);
         registerReq.setPassword("Password123");
 
         mockMvc.perform(post("/api/auth/register")
@@ -89,8 +80,10 @@ public class AuthIntegrationTest {
                         .content(objectMapper.writeValueAsString(registerReq)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success", is(true)))
-                .andExpect(jsonPath("$.data.name", is("Alice Test")))
-                .andExpect(jsonPath("$.data.email", is("alice@fwork.com")));
+                .andExpect(jsonPath("$.data.user.name", is("Alice Test")))
+                .andExpect(jsonPath("$.data.user.email", is(email)))
+                .andExpect(jsonPath("$.data.accessToken", notNullValue()))
+                .andExpect(jsonPath("$.data.refreshToken", notNullValue()));
 
         // Try registering duplicate email -> Expected 409 Conflict (Handled by DuplicateResourceException or GlobalExceptionHandler)
         mockMvc.perform(post("/api/auth/register")
@@ -100,7 +93,7 @@ public class AuthIntegrationTest {
 
         // --- 2. LOGIN ---
         LoginRequest loginReq = new LoginRequest();
-        loginReq.setEmail("alice@fwork.com");
+        loginReq.setEmail(email);
         loginReq.setPassword("Password123");
 
         String loginRes = mockMvc.perform(post("/api/auth/login")
@@ -153,7 +146,7 @@ public class AuthIntegrationTest {
                 .andExpect(status().isNotFound());
 
         // --- 4. LOGOUT ---
-        // Logging out with the active rotated token succeeds
+        // Logout is idempotent for a session already revoked by the server
         RefreshTokenRequest logoutReq = new RefreshTokenRequest();
         logoutReq.setRefreshToken(newRefreshToken);
 

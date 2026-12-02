@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import toast from "react-hot-toast";
 import { Trash2, GitBranch, Loader2, Send, MessageSquare } from "lucide-react";
 import Modal from "../ui/Modal";
@@ -38,18 +38,19 @@ const TaskModal = ({ open, onClose, task, defaultColumnId, columns, members, act
   const [newComment, setNewComment] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
 
-  const fetchComments = async () => {
-    if (!task?.id) return;
+  const taskId = task?.id;
+  const fetchComments = useCallback(async () => {
+    if (!taskId) return;
     setLoadingComments(true);
     try {
-      const res = await commentApi.list(task.id, { size: 100 });
+      const res = await commentApi.list(taskId, { size: 100 });
       setComments(res.content || []);
     } catch (err) {
       console.error("Failed to load comments", err);
     } finally {
       setLoadingComments(false);
     }
-  };
+  }, [taskId]);
 
   useEffect(() => {
     if (open && isEdit && task?.id) {
@@ -58,7 +59,7 @@ const TaskModal = ({ open, onClose, task, defaultColumnId, columns, members, act
       setComments([]);
       setNewComment("");
     }
-  }, [open, isEdit, task?.id]);
+  }, [open, isEdit, task?.id, fetchComments]);
 
   useEffect(() => {
     if (!open || !isEdit || !boardId || !task?.id) return;
@@ -77,13 +78,13 @@ const TaskModal = ({ open, onClose, task, defaultColumnId, columns, members, act
       } else if (wsEvent.type === "COMMENT_DELETED") {
         fetchComments();
       }
-    });
+    }, fetchComments);
     return () => {
       if (subscription && subscription.unsubscribe) {
         subscription.unsubscribe();
       }
     };
-  }, [open, isEdit, boardId, task?.id, currentUser]);
+  }, [open, isEdit, boardId, task?.id, currentUser, fetchComments]);
 
   const handleAddComment = async (e) => {
     e.preventDefault();
